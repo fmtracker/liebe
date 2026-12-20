@@ -1,0 +1,206 @@
+openapi: 3.1.0
+info:
+  title: liebe
+  version: 0.1.0
+  description: Cover art API that resolves album and artist artwork from multiple sources.
+servers:
+  - url: /
+paths:
+  /art/album:
+    get:
+      operationId: getAlbumArt
+      summary: Get album cover art
+      parameters:
+        - $ref: "#/components/parameters/Artist"
+        - $ref: "#/components/parameters/Album"
+        - $ref: "#/components/parameters/Size"
+        - $ref: "#/components/parameters/ProviderQuery"
+      responses:
+        "200":
+          $ref: "#/components/responses/Art"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/UpstreamFailure"
+  /art/artist:
+    get:
+      operationId: getArtistArt
+      summary: Get artist artwork
+      parameters:
+        - $ref: "#/components/parameters/ArtistOnly"
+        - $ref: "#/components/parameters/Size"
+        - $ref: "#/components/parameters/ProviderQuery"
+      responses:
+        "200":
+          $ref: "#/components/responses/Art"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/UpstreamFailure"
+  /art/album/{provider}:
+    get:
+      operationId: getAlbumArtByProvider
+      summary: Get album cover art from a specific provider
+      parameters:
+        - $ref: "#/components/parameters/ProviderPath"
+        - $ref: "#/components/parameters/Artist"
+        - $ref: "#/components/parameters/Album"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          $ref: "#/components/responses/Art"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/UpstreamFailure"
+  /art/artist/{provider}:
+    get:
+      operationId: getArtistArtByProvider
+      summary: Get artist artwork from a specific provider
+      parameters:
+        - $ref: "#/components/parameters/ProviderPath"
+        - $ref: "#/components/parameters/ArtistOnly"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          $ref: "#/components/responses/Art"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/UpstreamFailure"
+  /art/providers:
+    get:
+      operationId: listProviders
+      summary: List available providers
+      responses:
+        "200":
+          description: Provider names
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [providers]
+                properties:
+                  providers:
+                    type: array
+                    items:
+                      type: string
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Health check
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            text/plain:
+              schema:
+                type: string
+  /openapi.yaml:
+    get:
+      operationId: getOpenAPISpec
+      summary: OpenAPI specification
+      responses:
+        "200":
+          description: OpenAPI document
+          content:
+            application/yaml:
+              schema:
+                type: string
+components:
+  parameters:
+    Artist:
+      name: artist
+      in: query
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    ArtistOnly:
+      name: artist
+      in: query
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    Album:
+      name: album
+      in: query
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    Size:
+      name: size
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [small, medium, large]
+        default: large
+    ProviderQuery:
+      name: provider
+      in: query
+      required: false
+      description: Provider name, or "all" to use fallback order.
+      schema:
+        type: string
+    ProviderPath:
+      name: provider
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Art:
+      description: Artwork image
+      headers:
+        X-Art-Source:
+          description: Source that provided the artwork.
+          schema:
+            type: string
+        Cache-Control:
+          schema:
+            type: string
+      content:
+        image/jpeg:
+          schema:
+            type: string
+            contentEncoding: binary
+        image/png:
+          schema:
+            type: string
+            contentEncoding: binary
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Artwork not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    UpstreamFailure:
+      description: Upstream sources failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string

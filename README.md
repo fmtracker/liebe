@@ -1,0 +1,45 @@
+![liebe](assets/banner.png)
+
+small go api for album and artist cover art. it tries multiple sources and returns the image bytes.
+
+## run
+
+```sh
+nix develop
+go run ./cmd/liebe
+```
+
+server listens on `:8080` (set `LIEBE_ADDR` to change it).
+
+## endpoints
+
+- `GET /art/album?artist=...&album=...&size=small|medium|large&provider=...`
+- `GET /art/artist?artist=...&size=...&provider=...`
+- `GET /art/album/{provider}?artist=...&album=...&size=...`
+- `GET /art/artist/{provider}?artist=...&size=...`
+- `GET /art/providers`
+- `GET /openapi.yaml`
+- `GET /healthz`
+
+`provider` can be `itunes`, `deezer`, `applemusic`, `spotify`, or `all` (default).
+
+## config
+
+spotify needs credentials:
+
+```sh
+SPOTIFY_CLIENT_ID=...
+SPOTIFY_CLIENT_SECRET=...
+```
+
+apple music needs a token:
+
+```sh
+APPLE_MUSIC_TOKEN=...
+```
+
+## notes
+
+- responses are cached in memory for 24 hours.
+- when all sources miss, the api returns `404`.
+- when a selected provider is unavailable or upstream calls fail, the api returns `502`.
