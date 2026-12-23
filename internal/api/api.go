@@ -13,12 +13,13 @@ import (
 )
 
 type Config struct {
-	AlbumPipeline  art.Pipeline
-	ArtistPipeline art.Pipeline
-	Sources        map[string]art.Source
-	Spec           []byte
-	Timeout        time.Duration
-	Cache          *art.Cache
+	AlbumPipeline    art.Pipeline
+	ArtistPipeline   art.Pipeline
+	Sources          map[string]art.Source
+	Spec             []byte
+	Timeout          time.Duration
+	Cache            *art.Cache
+	CORSAllowOrigins []string
 }
 
 type Handler struct {
@@ -48,7 +49,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /art/providers", h.getProviders)
 	mux.HandleFunc("GET /openapi.yaml", h.getSpec)
 	mux.HandleFunc("GET /healthz", h.getHealth)
-	return mux
+	return h.withCORS(mux)
 }
 
 func (h *Handler) getAlbum(w http.ResponseWriter, r *http.Request) {
@@ -216,6 +217,43 @@ func (h *Handler) getHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
+}
+
+func (h *Handler) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := h.corsOrigin(r)
+		if origin != "" {
+			h.setCORS(w, origin)
+		}
+		if r.Method == http.MethodOptions {
+			w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *Handler) corsOrigin(r *http.Request) string {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" || len(h.cfg.CORSAllowOrigins) == 0 {
+		return ""
+	}
+	for _, o := range h.cfg.CORSAllowOrigins {
+		if o == "*" || strings.EqualFold(o, origin) {
+			if o == "*" {
+				return "*"
+			}
+			return origin
+		}
+	}
+	return ""
+}
+
+func (h *Handler) setCORS(w http.ResponseWriter, origin string) {
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Add("Vary", "Origin")
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

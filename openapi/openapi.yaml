@@ -150,7 +150,7 @@ components:
       name: provider
       in: query
       required: false
-      description: Provider name, or "all" to use fallback order.
+      description: Provider name (`deezer`, `applemusic`, `spotify`), or `all`.
       schema:
         type: string
     ProviderPath:

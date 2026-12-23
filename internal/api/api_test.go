@@ -116,32 +116,32 @@ func TestOpenAPIAndHealth(t *testing.T) {
 
 func TestProviderParam(t *testing.T) {
 	deezer := stubSource{name: "deezer", err: art.ErrNotFound}
-	itunes := stubSource{name: "itunes", art: &art.Art{Body: []byte("img"), ContentType: "image/jpeg", Source: "itunes"}}
+	spotify := stubSource{name: "spotify", art: &art.Art{Body: []byte("img"), ContentType: "image/jpeg", Source: "spotify"}}
 	h := New(Config{
-		AlbumPipeline:  art.Pipeline{Sources: []art.Source{deezer, itunes}},
-		ArtistPipeline: art.Pipeline{Sources: []art.Source{deezer, itunes}},
-		Sources:        map[string]art.Source{"deezer": deezer, "itunes": itunes},
+		AlbumPipeline:  art.Pipeline{Sources: []art.Source{deezer, spotify}},
+		ArtistPipeline: art.Pipeline{Sources: []art.Source{deezer, spotify}},
+		Sources:        map[string]art.Source{"deezer": deezer, "spotify": spotify},
 		Spec:           []byte("openapi: 3.1.0\n"),
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/art/album?artist=Radiohead&album=Kid+A&provider=itunes", nil)
+	req := httptest.NewRequest(http.MethodGet, "/art/album?artist=Radiohead&album=Kid+A&provider=spotify", nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK || w.Header().Get("X-Art-Source") != "itunes" {
+	if w.Code != http.StatusOK || w.Header().Get("X-Art-Source") != "spotify" {
 		t.Fatalf("status=%d source=%q", w.Code, w.Header().Get("X-Art-Source"))
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/art/album/itunes?artist=Radiohead&album=Kid+A", nil)
+	req = httptest.NewRequest(http.MethodGet, "/art/album/spotify?artist=Radiohead&album=Kid+A", nil)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK || w.Header().Get("X-Art-Source") != "itunes" {
+	if w.Code != http.StatusOK || w.Header().Get("X-Art-Source") != "spotify" {
 		t.Fatalf("status=%d source=%q", w.Code, w.Header().Get("X-Art-Source"))
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/art/providers", nil)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "itunes") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "spotify") {
 		t.Fatalf("providers status=%d body=%q", w.Code, w.Body.String())
 	}
 }
@@ -153,5 +153,36 @@ func TestUnknownProvider(t *testing.T) {
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d", w.Code)
+	}
+}
+
+func TestCORS(t *testing.T) {
+	deezer := stubSource{name: "deezer", err: art.ErrNotFound}
+	spotify := stubSource{name: "spotify", art: &art.Art{Body: []byte("img"), ContentType: "image/jpeg", Source: "spotify"}}
+	h := New(Config{
+		AlbumPipeline:    art.Pipeline{Sources: []art.Source{deezer, spotify}},
+		ArtistPipeline:   art.Pipeline{Sources: []art.Source{deezer, spotify}},
+		Sources:          map[string]art.Source{"deezer": deezer, "spotify": spotify},
+		Spec:             []byte("openapi: 3.1.0\n"),
+		CORSAllowOrigins: []string{"https://example.com"},
+	})
+
+	req := httptest.NewRequest(http.MethodOptions, "/art/album?artist=Radiohead&album=Kid+A", nil)
+	req.Header.Set("Origin", "https://example.com")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("status %d", w.Code)
+	}
+	if w.Header().Get("Access-Control-Allow-Origin") != "https://example.com" {
+		t.Fatalf("cors header %q", w.Header().Get("Access-Control-Allow-Origin"))
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/art/album?artist=Radiohead&album=Kid+A", nil)
+	req.Header.Set("Origin", "https://example.com")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Header().Get("Access-Control-Allow-Origin") != "https://example.com" {
+		t.Fatalf("cors header %q", w.Header().Get("Access-Control-Allow-Origin"))
 	}
 }

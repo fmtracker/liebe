@@ -82,11 +82,11 @@ func TestParseSize(t *testing.T) {
 func TestCache(t *testing.T) {
 	c := NewCache(time.Minute)
 	q := Query{Kind: KindAlbum, Artist: "A", Album: "B", Size: SizeLarge}
-	key := CacheKey("itunes", q)
+	key := CacheKey("deezer", q)
 	if _, ok := c.Get(key); ok {
 		t.Fatalf("expected miss")
 	}
-	c.Set(key, &Art{Body: []byte("x"), ContentType: "image/jpeg", Source: "itunes"})
+	c.Set(key, &Art{Body: []byte("x"), ContentType: "image/jpeg", Source: "deezer"})
 	got, ok := c.Get(key)
 	if !ok || string(got.Body) != "x" {
 		t.Fatalf("expected hit")

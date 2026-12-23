@@ -21,7 +21,7 @@ server listens on `:8080` (set `LIEBE_ADDR` to change it).
 - `GET /openapi.yaml`
 - `GET /healthz`
 
-`provider` can be `itunes`, `deezer`, `applemusic`, `spotify`, or `all` (default).
+`provider` can be `deezer`, `applemusic`, `spotify`, or `all` (default).
 
 ## config
 
@@ -36,6 +36,12 @@ apple music needs a token:
 
 ```sh
 APPLE_MUSIC_TOKEN=...
+```
+
+cors (comma-separated origins, or `*`):
+
+```sh
+LIEBE_CORS_ORIGINS=https://example.com,https://app.example.com
 ```
 
 ## notes
