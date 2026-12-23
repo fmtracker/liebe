@@ -22,12 +22,10 @@ func main() {
 
 	httpc := art.NewHTTPClient()
 	deezer := art.NewDeezer(httpc)
-	itunes := art.NewITunes(httpc)
 	applemusic := art.NewAppleMusic(httpc)
 	spotify := art.NewSpotify(httpc)
 
 	sources := map[string]art.Source{
-		"itunes":     itunes,
 		"deezer":     deezer,
 		"applemusic": applemusic,
 		"spotify":    spotify,
@@ -35,12 +33,13 @@ func main() {
 
 	cache := art.NewCache(24 * time.Hour)
 	h := api.New(api.Config{
-		AlbumPipeline:  art.Pipeline{Sources: []art.Source{itunes, deezer, applemusic, spotify}},
-		ArtistPipeline: art.Pipeline{Sources: []art.Source{deezer, itunes, applemusic, spotify}},
-		Sources:        sources,
-		Spec:           openapi.Spec,
-		Timeout:        5 * time.Second,
-		Cache:          cache,
+		AlbumPipeline:    art.Pipeline{Sources: []art.Source{deezer, applemusic, spotify}},
+		ArtistPipeline:   art.Pipeline{Sources: []art.Source{deezer, applemusic, spotify}},
+		Sources:          sources,
+		Spec:             openapi.Spec,
+		Timeout:          5 * time.Second,
+		Cache:            cache,
+		CORSAllowOrigins: splitCSV(os.Getenv("LIEBE_CORS_ORIGINS")),
 	})
 
 	srv := &http.Server{
@@ -77,4 +76,19 @@ func loadDotEnv(path string) {
 		}
 		_ = os.Setenv(k, v)
 	}
+}
+
+func splitCSV(v string) []string {
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
+	parts := strings.Split(v, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
