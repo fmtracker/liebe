@@ -11,6 +11,15 @@ go run ./cmd/liebe
 
 server listens on `:8080` (set `LIEBE_ADDR` to change it).
 
+## docker
+
+```sh
+docker build -t liebe .
+docker run -d --restart unless-stopped --env-file .env -p 127.0.0.1:8080:8080 liebe
+```
+
+`.env` holds the variables under config as `NAME=value`, without quotes.
+
 ## endpoints
 
 - `GET /art/album?artist=...&album=...&size=small|medium|large&provider=...`
