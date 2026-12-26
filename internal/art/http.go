@@ -21,7 +21,15 @@ type HTTPClient struct {
 	mu sync.Mutex
 	// Hosts that asked to be left alone, and until when.
 	rests map[string]time.Time
+	// Hosts we last warned about, and until when to stay quiet.
+	warned map[string]time.Time
 }
+
+const warnEvery = 10 * time.Minute
+
+// errUnauthorized is a 401: the credential itself was rejected (e.g. an
+// expired token), unlike a 403 where it is valid but not allowed.
+var errUnauthorized = fmt.Errorf("unauthorized: %w", ErrUnavailable)
 
 func NewHTTPClient() *HTTPClient {
 	return &HTTPClient{
@@ -46,12 +54,17 @@ func (c *HTTPClient) do(req *http.Request) (*http.Response, error) {
 	if resp.StatusCode == http.StatusOK {
 		return resp, nil
 	}
+	reason, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
 	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusNotFound:
 		return nil, ErrNotFound
 	case http.StatusUnauthorized, http.StatusForbidden:
+		c.warn(req.URL.Host, fmt.Sprintf("%s rejected us with status %d: %s", req.URL.Host, resp.StatusCode, reason))
+		if resp.StatusCode == http.StatusUnauthorized {
+			return nil, errUnauthorized
+		}
 		return nil, ErrUnavailable
 	case http.StatusTooManyRequests:
 		c.rest(req.URL.Host, retryAfter(resp.Header.Get("Retry-After")))
@@ -59,6 +72,21 @@ func (c *HTTPClient) do(req *http.Request) (*http.Response, error) {
 	default:
 		return nil, fmt.Errorf("%s %s: status %d", req.Method, req.URL.Host, resp.StatusCode)
 	}
+}
+
+// warn logs msg at most once per warnEvery for host, so a broken credential
+// is visible without flooding the log on every request.
+func (c *HTTPClient) warn(host, msg string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Now().Before(c.warned[host]) {
+		return
+	}
+	if c.warned == nil {
+		c.warned = map[string]time.Time{}
+	}
+	c.warned[host] = time.Now().Add(warnEvery)
+	log.Print(msg)
 }
 
 func (c *HTTPClient) resting(host string) bool {

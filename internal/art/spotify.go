@@ -21,7 +21,14 @@ type Spotify struct {
 	mu      sync.Mutex
 	token   string
 	expires time.Time
+	// After a failed token fetch, retryAt holds off the next one and
+	// tokenErr is returned meanwhile, so bad credentials can't flood
+	// the token endpoint.
+	retryAt  time.Time
+	tokenErr error
 }
+
+const spotifyTokenRetry = 30 * time.Second
 
 func NewSpotify(httpc *HTTPClient, clientID, clientSecret string) *Spotify {
 	return &Spotify{
@@ -76,8 +83,8 @@ func (s *Spotify) Fetch(ctx context.Context, q Query) (*Art, error) {
 	u := s.APIBaseURL + "/v1/search?limit=5&type=" + typ + "&q=" + url.QueryEscape(strings.TrimSpace(term))
 	var out spotifySearch
 	if err := s.HTTP.getJSON(ctx, u, token, &out); err != nil {
-		if errors.Is(err, ErrUnavailable) {
-			s.resetToken(token) // likely expired or revoked; refresh next time
+		if errors.Is(err, errUnauthorized) {
+			s.resetToken(token, err) // expired or revoked; refresh after a pause
 		}
 		return nil, err
 	}
@@ -126,11 +133,13 @@ func spotifyImageURL(images []spotifyImage, size Size) string {
 	}
 }
 
-// resetToken drops tok unless another request already replaced it.
-func (s *Spotify) resetToken(tok string) {
+// resetToken drops tok unless another request already replaced it, and holds
+// off the next fetch so a token that is rejected on sight can't loop.
+func (s *Spotify) resetToken(tok string, err error) {
 	s.mu.Lock()
 	if s.token == tok {
 		s.token = ""
+		s.retryAt, s.tokenErr = time.Now().Add(spotifyTokenRetry), err
 	}
 	s.mu.Unlock()
 }
@@ -140,10 +149,26 @@ func (s *Spotify) resetToken(tok string) {
 func (s *Spotify) accessToken(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.token != "" && time.Now().Before(s.expires) {
+	now := time.Now()
+	if s.token != "" && now.Before(s.expires) {
 		return s.token, nil
 	}
+	if now.Before(s.retryAt) {
+		return "", s.tokenErr
+	}
+	tok, err := s.fetchToken(ctx)
+	if err != nil {
+		// Don't hold off on our own cancellation; that says nothing about Spotify.
+		if ctx.Err() == nil {
+			s.retryAt, s.tokenErr = now.Add(spotifyTokenRetry), err
+		}
+		return "", err
+	}
+	return tok, nil
+}
 
+// fetchToken requests a new token; the caller holds s.mu.
+func (s *Spotify) fetchToken(ctx context.Context) (string, error) {
 	form := url.Values{"grant_type": {"client_credentials"}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
