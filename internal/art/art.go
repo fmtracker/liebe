@@ -49,6 +49,8 @@ type Art struct {
 var (
 	ErrNotFound    = errors.New("art not found")
 	ErrUnavailable = errors.New("source unavailable")
+	// ErrResting is a source that may have the art, but limits requests for now.
+	ErrResting = errors.New("source limits requests")
 )
 
 type Source interface {
@@ -93,7 +95,7 @@ func (p Pipeline) Fetch(ctx context.Context, q Query) (*Art, error) {
 			notFound = true
 		case errors.Is(err, ErrUnavailable):
 		default:
-			if upstream == nil {
+			if upstream == nil || errors.Is(upstream, ErrResting) {
 				upstream = err
 			}
 		}

@@ -71,6 +71,10 @@ func (h *handler) serveArt(kind art.Kind) http.HandlerFunc {
 		key := cacheKey(provider, q)
 		if h.cfg.Cache != nil {
 			if a, ok := h.cfg.Cache.Get(key); ok {
+				if a == nil {
+					writeError(w, http.StatusNotFound, "art not found")
+					return
+				}
 				writeArt(w, a)
 				return
 			}
@@ -82,10 +86,17 @@ func (h *handler) serveArt(kind art.Kind) http.HandlerFunc {
 		switch {
 		case err == nil:
 		case errors.Is(err, art.ErrNotFound):
+			if h.cfg.Cache != nil {
+				h.cfg.Cache.SetMiss(key)
+			}
 			writeError(w, http.StatusNotFound, "art not found")
 			return
 		case errors.Is(err, art.ErrUnavailable):
 			writeError(w, http.StatusBadGateway, "provider unavailable")
+			return
+		case errors.Is(err, art.ErrResting):
+			// Logged once, when the rest began.
+			writeError(w, http.StatusBadGateway, "upstream sources failed")
 			return
 		default:
 			log.Printf("fetch %s %q/%q via %q: %v", q.Kind, q.Artist, q.Album, provider, err)

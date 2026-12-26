@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // fakeUpstream serves canned JSON per path and "/img/<name>" images.
@@ -139,5 +140,59 @@ func TestUpstreamStatusMapping(t *testing.T) {
 	_, err := s.Fetch(context.Background(), albumQ)
 	if err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrUnavailable) {
 		t.Fatalf("500: got %v, want upstream error", err)
+	}
+}
+
+func TestLimitedSourceIsLeftAlone(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	limited := NewDeezer(NewHTTPClient())
+	limited.BaseURL = srv.URL
+	p := Pipeline{limited, stubSource{name: "next", art: &Art{Source: "next"}}}
+	for range 3 {
+		if got, err := p.Fetch(context.Background(), albumQ); err != nil || got.Source != "next" {
+			t.Fatalf("got %v, %v; want the next source", got, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("asked %d times, want 1", calls)
+	}
+	// The limited source may have it, so this is no miss.
+	p[1] = stubSource{name: "next", err: ErrNotFound}
+	if _, err := p.Fetch(context.Background(), albumQ); !errors.Is(err, ErrResting) {
+		t.Fatalf("got %v, want ErrResting", err)
+	}
+}
+
+func TestDeezerQuotaIsNoMiss(t *testing.T) {
+	srv := fakeUpstream(t, map[string]func(string) string{
+		"/search/album":  func(string) string { return `{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}` },
+		"/search/artist": func(string) string { return `{"data":[]}` },
+	})
+	s := NewDeezer(NewHTTPClient())
+	s.BaseURL = srv.URL
+	if _, err := s.Fetch(context.Background(), artistQ); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty: got %v, want ErrNotFound", err)
+	}
+	for _, q := range []Query{albumQ, artistQ} {
+		if _, err := s.Fetch(context.Background(), q); !errors.Is(err, ErrResting) {
+			t.Fatalf("%s: got %v, want ErrResting", q.Kind, err)
+		}
+	}
+}
+
+func TestRetryAfter(t *testing.T) {
+	for v, want := range map[string]time.Duration{"7": 7 * time.Second, "": 30 * time.Second, "-1": 30 * time.Second, "soon": 30 * time.Second} {
+		if got := retryAfter(v); got != want {
+			t.Fatalf("%q: %s, want %s", v, got, want)
+		}
+	}
+	if got := retryAfter(time.Now().Add(time.Hour).UTC().Format(http.TimeFormat)); got < 59*time.Minute || got > time.Hour {
+		t.Fatalf("date: %s, want about an hour", got)
 	}
 }

@@ -12,12 +12,16 @@ import (
 )
 
 type stubSource struct {
-	name string
-	err  error
+	name  string
+	err   error
+	calls *int
 }
 
 func (s stubSource) Name() string { return s.name }
 func (s stubSource) Fetch(context.Context, art.Query) (*art.Art, error) {
+	if s.calls != nil {
+		*s.calls++
+	}
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -104,6 +108,28 @@ func TestCacheSeparatesProviders(t *testing.T) {
 	}
 	if src := get(h, http.MethodGet, "/art/album/deezer?artist=X&album=Y", "").Header().Get("X-Art-Source"); src != "deezer" {
 		t.Fatalf("explicit provider served from wrong cache entry: %q", src)
+	}
+}
+
+func TestOnlyMissesAreRemembered(t *testing.T) {
+	for _, tc := range []struct {
+		err         error
+		code, calls int
+	}{
+		{art.ErrNotFound, http.StatusNotFound, 1},
+		{art.ErrResting, http.StatusBadGateway, 2},
+		{errors.New("boom"), http.StatusBadGateway, 2},
+	} {
+		calls := 0
+		h := newHandler(Config{Cache: art.NewCache(0)}, stubSource{name: "stub", err: tc.err, calls: &calls})
+		for range 2 {
+			if w := get(h, http.MethodGet, "/art/album?artist=X&album=Y", ""); w.Code != tc.code {
+				t.Fatalf("%v: status %d, want %d", tc.err, w.Code, tc.code)
+			}
+		}
+		if calls != tc.calls {
+			t.Fatalf("%v: asked %d times, want %d", tc.err, calls, tc.calls)
+		}
 	}
 }
 
