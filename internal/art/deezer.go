@@ -53,9 +53,11 @@ func (s *Deezer) Fetch(ctx context.Context, q Query) (*Art, error) {
 		}
 		a := pick(out.Data,
 			func(a deezerAlbum) bool { return same(a.Artist.Name, q.Artist) && same(a.Title, q.Album) },
+			func(a deezerAlbum) bool { return alike(a.Artist.Name, q.Artist) && alike(a.Title, q.Album) },
 			func(a deezerAlbum) bool { return same(a.Artist.Name, q.Artist) },
 		)
-		return s.HTTP.fetchImage(ctx, s.Name(), deezerImageURL(q.Size, a.Cover, a.CoverSmall, a.CoverMedium, a.CoverBig, a.CoverXL))
+		known := (same(a.Artist.Name, q.Artist) || alike(a.Artist.Name, q.Artist)) && (same(a.Title, q.Album) || alike(a.Title, q.Album))
+		return s.image(ctx, known, deezerImageURL(q.Size, a.Cover, a.CoverSmall, a.CoverMedium, a.CoverBig, a.CoverXL))
 	case KindArtist:
 		var out struct {
 			Data []deezerArtist `json:"data"`
@@ -66,11 +68,25 @@ func (s *Deezer) Fetch(ctx context.Context, q Query) (*Art, error) {
 		if len(out.Data) == 0 {
 			return nil, ErrNotFound
 		}
-		a := pick(out.Data, func(a deezerArtist) bool { return same(a.Name, q.Artist) })
-		return s.HTTP.fetchImage(ctx, s.Name(), deezerImageURL(q.Size, a.Picture, a.PictureSmall, a.PictureMedium, a.PictureBig, a.PictureXL))
+		a := pick(out.Data,
+			func(a deezerArtist) bool { return same(a.Name, q.Artist) },
+			func(a deezerArtist) bool { return alike(a.Name, q.Artist) },
+		)
+		known := same(a.Name, q.Artist) || alike(a.Name, q.Artist)
+		return s.image(ctx, known, deezerImageURL(q.Size, a.Picture, a.PictureSmall, a.PictureMedium, a.PictureBig, a.PictureXL))
 	default:
 		return nil, ErrNotFound
 	}
+}
+
+// image fetches what the search came up with, which is a guess unless the names match.
+func (s *Deezer) image(ctx context.Context, known bool, url string) (*Art, error) {
+	a, err := s.HTTP.fetchImage(ctx, s.Name(), url)
+	if err != nil {
+		return nil, err
+	}
+	a.Guess = !known
+	return a, nil
 }
 
 // deezerQuota is the error for more than 50 requests in 5 seconds.

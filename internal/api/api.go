@@ -69,45 +69,42 @@ func (h *handler) serveArt(kind art.Kind) http.HandlerFunc {
 		}
 
 		key := cacheKey(provider, q)
-		if h.cfg.Cache != nil {
-			if a, ok := h.cfg.Cache.Get(key); ok {
-				if a == nil {
-					writeError(w, http.StatusNotFound, "art not found")
-					return
-				}
-				writeArt(w, a)
-				return
-			}
-		}
-
-		ctx, cancel := context.WithTimeout(r.Context(), h.cfg.Timeout)
-		defer cancel()
-		a, err := p.Fetch(ctx, q)
+		a, err := h.fetch(r.Context(), p, q, key)
 		switch {
 		case err == nil:
+			writeArt(w, a)
 		case errors.Is(err, art.ErrNotFound):
-			if h.cfg.Cache != nil {
-				h.cfg.Cache.SetMiss(key)
-			}
 			writeError(w, http.StatusNotFound, "art not found")
-			return
 		case errors.Is(err, art.ErrUnavailable):
 			writeError(w, http.StatusBadGateway, "provider unavailable")
-			return
 		case errors.Is(err, art.ErrResting):
 			// Logged once, when the rest began.
 			writeError(w, http.StatusBadGateway, "upstream sources failed")
-			return
 		default:
 			log.Printf("fetch %s %q/%q via %q: %v", q.Kind, q.Artist, q.Album, provider, err)
 			writeError(w, http.StatusBadGateway, "upstream sources failed")
-			return
 		}
-		if h.cfg.Cache != nil {
-			h.cfg.Cache.Set(key, a)
-		}
-		writeArt(w, a)
 	}
+}
+
+// fetch asks the cache, then the sources.
+func (h *handler) fetch(ctx context.Context, p art.Pipeline, q art.Query, key string) (*art.Art, error) {
+	if h.cfg.Cache != nil {
+		if a, err := h.cfg.Cache.Get(key); !errors.Is(err, art.ErrNotCached) {
+			return a, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, h.cfg.Timeout)
+	defer cancel()
+	a, err := p.Fetch(ctx, q)
+	if h.cfg.Cache != nil {
+		if err == nil {
+			h.cfg.Cache.Set(key, a)
+		} else {
+			h.cfg.Cache.SetError(key, err)
+		}
+	}
+	return a, err
 }
 
 // pipeline returns all sources in priority order for "", or the named source.

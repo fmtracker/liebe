@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type Kind string
@@ -44,6 +45,8 @@ type Art struct {
 	Body        []byte
 	ContentType string
 	Source      string
+	// Guess is art of something with another name, for when no source knows better.
+	Guess bool
 }
 
 var (
@@ -64,17 +67,18 @@ type Credentials struct {
 	SpotifyClientSecret string
 }
 
-// Sources returns every source in priority order: Apple Music > Spotify > Deezer.
+// Sources returns every source in priority order: Apple Music > Deezer > Spotify.
+// Spotify bans for a day when asked too much, so it only gets what the others lack.
 // Sources without credentials report ErrUnavailable and are skipped by a Pipeline.
 func Sources(httpc *HTTPClient, c Credentials) []Source {
 	return []Source{
 		NewAppleMusic(httpc, c.AppleMusicToken),
-		NewSpotify(httpc, c.SpotifyClientID, c.SpotifyClientSecret),
 		NewDeezer(httpc),
+		NewSpotify(httpc, c.SpotifyClientID, c.SpotifyClientSecret),
 	}
 }
 
-// Pipeline tries sources in order and returns the first hit.
+// Pipeline tries sources in order and returns the first hit, or else the first guess.
 type Pipeline []Source
 
 // Fetch returns the first art found. If none is found, it reports an upstream
@@ -85,12 +89,17 @@ type Pipeline []Source
 // time, so a slow high-priority source can't starve the fallbacks.
 func (p Pipeline) Fetch(ctx context.Context, q Query) (*Art, error) {
 	var upstream error
+	var guess *Art
 	notFound := false
 	for i, s := range p {
 		a, err := fetchWithShare(ctx, s, q, len(p)-i)
 		switch {
-		case err == nil:
+		case err == nil && !a.Guess:
 			return a, nil
+		case err == nil:
+			if guess == nil {
+				guess = a
+			}
 		case errors.Is(err, ErrNotFound):
 			notFound = true
 		case errors.Is(err, ErrUnavailable):
@@ -101,6 +110,8 @@ func (p Pipeline) Fetch(ctx context.Context, q Query) (*Art, error) {
 		}
 	}
 	switch {
+	case guess != nil:
+		return guess, nil
 	case upstream != nil:
 		return nil, upstream
 	case notFound || len(p) == 0:
@@ -133,4 +144,22 @@ func pick[T any](items []T, preds ...func(T) bool) T {
 
 func same(a, b string) bool {
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
+// alike is same but for punctuation and a " - Single" or " - EP" at the end. What stands in
+// brackets counts, as another version often has another cover.
+func alike(a, b string) bool {
+	a, b = plain(a), plain(b)
+	return a != "" && a == b
+}
+
+func plain(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimSuffix(strings.TrimSuffix(s, " - single"), " - ep")
+	return strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.L, unicode.M, unicode.N) {
+			return r
+		}
+		return -1
+	}, s)
 }

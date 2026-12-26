@@ -68,6 +68,17 @@ func TestDeezer(t *testing.T) {
 	if got := fetch(t, s, artistQ); got != "rh-small" {
 		t.Fatalf("artist image %q", got)
 	}
+	for q, guess := range map[Query]bool{
+		albumQ:  false,
+		artistQ: false,
+		{Kind: KindAlbum, Artist: "Radiohead", Album: "Amnesiac"}: true,
+		{Kind: KindAlbum, Artist: "Ye", Album: "Kid A"}:           true,
+		{Kind: KindArtist, Artist: "Ye"}:                          true,
+	} {
+		if a, err := s.Fetch(context.Background(), q); err != nil || a.Guess != guess {
+			t.Fatalf("%v: got %v, %v; want guess %v", q, a, err, guess)
+		}
+	}
 }
 
 func TestAppleMusic(t *testing.T) {
@@ -91,14 +102,15 @@ func TestAppleMusic(t *testing.T) {
 }
 
 func TestSpotify(t *testing.T) {
-	tokenCalls := 0
+	tokenCalls, searches := 0, 0
 	srv := fakeUpstream(t, map[string]func(string) string{
 		"/api/token": func(string) string {
 			tokenCalls++
 			return `{"access_token":"tok","expires_in":3600}`
 		},
 		"/v1/search": func(b string) string {
-			return `{"albums":{"items":[{"name":"Kid A","artists":[{"name":"Radiohead"}],
+			searches++
+			return `{"artists":{"items":[]},"albums":{"items":[{"name":"Kid A","artists":[{"name":"Radiohead"}],
 				"images":[{"url":"` + b + `/img/640"},{"url":"` + b + `/img/300"},{"url":"` + b + `/img/64"}]}]}}`
 		},
 	})
@@ -114,6 +126,14 @@ func TestSpotify(t *testing.T) {
 	small.Size = SizeSmall
 	if got := fetch(t, s, small); got != "64" {
 		t.Fatalf("small image %q", got)
+	}
+	for range 2 {
+		if _, err := s.Fetch(context.Background(), artistQ); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("no artist: got %v, want ErrNotFound", err)
+		}
+	}
+	if searches != 2 {
+		t.Fatalf("searched %d times, want once for the album and once for the artist", searches)
 	}
 	if tokenCalls != 1 {
 		t.Fatalf("token fetched %d times, want 1", tokenCalls)

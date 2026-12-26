@@ -152,7 +152,7 @@ components:
       required: false
       description: >-
         Provider name (`applemusic`, `spotify`, `deezer`), or `all` (default).
-        `all` tries Apple Music, then Spotify, then Deezer, skipping sources
+        `all` tries Apple Music, then Deezer, then Spotify, skipping sources
         without credentials.
       schema:
         type: string

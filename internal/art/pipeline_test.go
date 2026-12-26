@@ -34,7 +34,7 @@ func TestSourcesPriority(t *testing.T) {
 	for _, s := range Sources(NewHTTPClient(), Credentials{}) {
 		names = append(names, s.Name())
 	}
-	want := []string{"applemusic", "spotify", "deezer"}
+	want := []string{"applemusic", "deezer", "spotify"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("order %v, want %v", names, want)
 	}
@@ -53,6 +53,41 @@ func TestPipelineFirstHitStops(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Fatalf("later source called %d times", calls)
+	}
+}
+
+func TestPipelineGuessIsTheLastResort(t *testing.T) {
+	guess := stubSource{name: "a", art: &Art{Source: "a", Guess: true}}
+	for _, c := range []struct {
+		next stubSource
+		want string
+	}{
+		{stubSource{name: "b", art: &Art{Source: "b"}}, "b"},
+		{stubSource{name: "b", err: ErrNotFound}, "a"},
+		{stubSource{name: "b", err: ErrResting}, "a"},
+	} {
+		got, err := Pipeline{guess, c.next}.Fetch(context.Background(), q)
+		if err != nil || got.Source != c.want {
+			t.Fatalf("after %v: got %v, %v; want %s", c.next.err, got, err, c.want)
+		}
+	}
+}
+
+func TestAlike(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"Stoney - Deluxe", "Stoney (Deluxe)", true},
+		{"PA K - Single", "PA K", true},
+		{"J Balvin", "J. Balvin", true},
+		{"1989", "1989 (Taylor's Version)", false},
+		{"ye", "Yéyé", false},
+		{"+", "=", false},
+	} {
+		if got := alike(c.a, c.b); got != c.want {
+			t.Errorf("alike(%q, %q) = %v", c.a, c.b, got)
+		}
 	}
 }
 
@@ -125,11 +160,11 @@ func TestParseSize(t *testing.T) {
 
 func TestCache(t *testing.T) {
 	c := NewCache(time.Minute)
-	if _, ok := c.Get("k"); ok {
+	if _, err := c.Get("k"); !errors.Is(err, ErrNotCached) {
 		t.Fatalf("expected miss")
 	}
 	c.Set("k", &Art{Body: []byte("x")})
-	if got, ok := c.Get("k"); !ok || string(got.Body) != "x" {
+	if got, err := c.Get("k"); err != nil || string(got.Body) != "x" {
 		t.Fatalf("expected hit")
 	}
 }
@@ -152,7 +187,7 @@ func TestCacheBoundsBytes(t *testing.T) {
 	if len(c.items) != 64 {
 		t.Fatalf("kept %d images of 1 MiB, want 64", len(c.items))
 	}
-	if _, ok := c.Get("99"); !ok {
+	if _, err := c.Get("99"); err != nil {
 		t.Fatal("the newest image is gone")
 	}
 	for range 100 {

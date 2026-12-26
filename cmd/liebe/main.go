@@ -21,7 +21,6 @@ func main() {
 		addr = ":8080"
 	}
 
-	// Priority: Apple Music > Spotify > Deezer.
 	sources := art.Sources(art.NewHTTPClient(), art.Credentials{
 		AppleMusicToken:     os.Getenv("APPLE_MUSIC_TOKEN"),
 		SpotifyClientID:     os.Getenv("SPOTIFY_CLIENT_ID"),
