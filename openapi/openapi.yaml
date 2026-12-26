@@ -82,7 +82,7 @@ paths:
       summary: List available providers
       responses:
         "200":
-          description: Provider names
+          description: Provider names in priority order
           content:
             application/json:
               schema:
@@ -150,7 +150,10 @@ components:
       name: provider
       in: query
       required: false
-      description: Provider name (`deezer`, `applemusic`, `spotify`), or `all`.
+      description: >-
+        Provider name (`applemusic`, `spotify`, `deezer`), or `all` (default).
+        `all` tries Apple Music, then Spotify, then Deezer, skipping sources
+        without credentials.
       schema:
         type: string
     ProviderPath:

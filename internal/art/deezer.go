@@ -2,10 +2,6 @@ package art
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strings"
 )
@@ -21,21 +17,6 @@ func NewDeezer(httpc *HTTPClient) *Deezer {
 
 func (s *Deezer) Name() string { return "deezer" }
 
-func (s *Deezer) Fetch(ctx context.Context, q Query) (*Art, error) {
-	switch q.Kind {
-	case KindAlbum:
-		return s.fetchAlbum(ctx, q)
-	case KindArtist:
-		return s.fetchArtist(ctx, q)
-	default:
-		return nil, ErrNotFound
-	}
-}
-
-type deezerAlbumSearch struct {
-	Data []deezerAlbum `json:"data"`
-}
-
 type deezerAlbum struct {
 	Title       string       `json:"title"`
 	Cover       string       `json:"cover"`
@@ -44,10 +25,6 @@ type deezerAlbum struct {
 	CoverBig    string       `json:"cover_big"`
 	CoverXL     string       `json:"cover_xl"`
 	Artist      deezerArtist `json:"artist"`
-}
-
-type deezerArtistSearch struct {
-	Data []deezerArtist `json:"data"`
 }
 
 type deezerArtist struct {
@@ -59,114 +36,54 @@ type deezerArtist struct {
 	PictureXL     string `json:"picture_xl"`
 }
 
-func (s *Deezer) fetchAlbum(ctx context.Context, q Query) (*Art, error) {
-	term := strings.TrimSpace(q.Artist + " " + q.Album)
-	u := fmt.Sprintf("%s/search/album?limit=5&q=%s", s.BaseURL, url.QueryEscape(term))
-	resp, err := s.HTTP.Get(ctx, u)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		io.Copy(io.Discard, resp.Body)
-		return nil, fmt.Errorf("deezer: status %d", resp.StatusCode)
-	}
-	var out deezerAlbumSearch
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
-	}
-	if len(out.Data) == 0 {
+func (s *Deezer) Fetch(ctx context.Context, q Query) (*Art, error) {
+	switch q.Kind {
+	case KindAlbum:
+		var out struct {
+			Data []deezerAlbum `json:"data"`
+		}
+		if err := s.search(ctx, "album", q.Artist+" "+q.Album, &out); err != nil {
+			return nil, err
+		}
+		if len(out.Data) == 0 {
+			return nil, ErrNotFound
+		}
+		a := pick(out.Data,
+			func(a deezerAlbum) bool { return same(a.Artist.Name, q.Artist) && same(a.Title, q.Album) },
+			func(a deezerAlbum) bool { return same(a.Artist.Name, q.Artist) },
+		)
+		return s.HTTP.fetchImage(ctx, s.Name(), deezerImageURL(q.Size, a.Cover, a.CoverSmall, a.CoverMedium, a.CoverBig, a.CoverXL))
+	case KindArtist:
+		var out struct {
+			Data []deezerArtist `json:"data"`
+		}
+		if err := s.search(ctx, "artist", q.Artist, &out); err != nil {
+			return nil, err
+		}
+		if len(out.Data) == 0 {
+			return nil, ErrNotFound
+		}
+		a := pick(out.Data, func(a deezerArtist) bool { return same(a.Name, q.Artist) })
+		return s.HTTP.fetchImage(ctx, s.Name(), deezerImageURL(q.Size, a.Picture, a.PictureSmall, a.PictureMedium, a.PictureBig, a.PictureXL))
+	default:
 		return nil, ErrNotFound
 	}
-	artist := strings.ToLower(strings.TrimSpace(q.Artist))
-	album := strings.ToLower(strings.TrimSpace(q.Album))
-	for _, a := range out.Data {
-		if strings.ToLower(a.Artist.Name) == artist && strings.ToLower(a.Title) == album {
-			return s.fetchImage(ctx, pickAlbumImage(a, q.Size))
-		}
-	}
-	for _, a := range out.Data {
-		if strings.EqualFold(a.Artist.Name, q.Artist) {
-			return s.fetchImage(ctx, pickAlbumImage(a, q.Size))
-		}
-	}
-	return s.fetchImage(ctx, pickAlbumImage(out.Data[0], q.Size))
 }
 
-func (s *Deezer) fetchArtist(ctx context.Context, q Query) (*Art, error) {
-	u := fmt.Sprintf("%s/search/artist?limit=5&q=%s", s.BaseURL, url.QueryEscape(strings.TrimSpace(q.Artist)))
-	resp, err := s.HTTP.Get(ctx, u)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		io.Copy(io.Discard, resp.Body)
-		return nil, fmt.Errorf("deezer: status %d", resp.StatusCode)
-	}
-	var out deezerArtistSearch
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
-	}
-	if len(out.Data) == 0 {
-		return nil, ErrNotFound
-	}
-	name := strings.ToLower(strings.TrimSpace(q.Artist))
-	for _, a := range out.Data {
-		if strings.ToLower(a.Name) == name {
-			return s.fetchImage(ctx, pickArtistImage(a, q.Size))
-		}
-	}
-	return s.fetchImage(ctx, pickArtistImage(out.Data[0], q.Size))
+func (s *Deezer) search(ctx context.Context, typ, term string, out any) error {
+	u := s.BaseURL + "/search/" + typ + "?limit=5&q=" + url.QueryEscape(strings.TrimSpace(term))
+	return s.HTTP.getJSON(ctx, u, "", out)
 }
 
-func (s *Deezer) fetchImage(ctx context.Context, imageURL string) (*Art, error) {
-	if imageURL == "" {
-		return nil, ErrNotFound
-	}
-	resp, err := s.HTTP.Get(ctx, imageURL)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		io.Copy(io.Discard, resp.Body)
-		return nil, ErrNotFound
-	}
-	if resp.StatusCode != http.StatusOK {
-		io.Copy(io.Discard, resp.Body)
-		return nil, fmt.Errorf("deezer image: status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
-	if err != nil {
-		return nil, err
-	}
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" {
-		ct = http.DetectContentType(body)
-	}
-	return &Art{Body: body, ContentType: ct, Source: s.Name()}, nil
-}
-
-func pickAlbumImage(a deezerAlbum, size Size) string {
+// deezerImageURL prefers the requested size and falls back to the nearest one.
+func deezerImageURL(size Size, base, small, medium, big, xl string) string {
 	switch size {
 	case SizeSmall:
-		return firstNonEmpty(a.CoverSmall, a.Cover, a.CoverMedium, a.CoverBig, a.CoverXL)
+		return firstNonEmpty(small, base, medium, big, xl)
 	case SizeMedium:
-		return firstNonEmpty(a.CoverMedium, a.CoverBig, a.Cover, a.CoverXL, a.CoverSmall)
+		return firstNonEmpty(medium, big, base, xl, small)
 	default:
-		return firstNonEmpty(a.CoverXL, a.CoverBig, a.CoverMedium, a.Cover, a.CoverSmall)
-	}
-}
-
-func pickArtistImage(a deezerArtist, size Size) string {
-	switch size {
-	case SizeSmall:
-		return firstNonEmpty(a.PictureSmall, a.Picture, a.PictureMedium, a.PictureBig, a.PictureXL)
-	case SizeMedium:
-		return firstNonEmpty(a.PictureMedium, a.PictureBig, a.Picture, a.PictureXL, a.PictureSmall)
-	default:
-		return firstNonEmpty(a.PictureXL, a.PictureBig, a.PictureMedium, a.Picture, a.PictureSmall)
+		return firstNonEmpty(xl, big, medium, base, small)
 	}
 }
 

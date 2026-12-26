@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -15,78 +16,60 @@ import (
 func main() {
 	loadDotEnv(".env")
 
-	addr := ":8080"
-	if v := os.Getenv("LIEBE_ADDR"); v != "" {
-		addr = v
+	addr := os.Getenv("LIEBE_ADDR")
+	if addr == "" {
+		addr = ":8080"
 	}
 
-	httpc := art.NewHTTPClient()
-	deezer := art.NewDeezer(httpc)
-	applemusic := art.NewAppleMusic(httpc)
-	spotify := art.NewSpotify(httpc)
-
-	sources := map[string]art.Source{
-		"deezer":     deezer,
-		"applemusic": applemusic,
-		"spotify":    spotify,
-	}
-
-	cache := art.NewCache(24 * time.Hour)
-	h := api.New(api.Config{
-		AlbumPipeline:    art.Pipeline{Sources: []art.Source{deezer, applemusic, spotify}},
-		ArtistPipeline:   art.Pipeline{Sources: []art.Source{deezer, applemusic, spotify}},
-		Sources:          sources,
-		Spec:             openapi.Spec,
-		Timeout:          5 * time.Second,
-		Cache:            cache,
-		CORSAllowOrigins: splitCSV(os.Getenv("LIEBE_CORS_ORIGINS")),
+	// Priority: Apple Music > Spotify > Deezer.
+	sources := art.Sources(art.NewHTTPClient(), art.Credentials{
+		AppleMusicToken:     os.Getenv("APPLE_MUSIC_TOKEN"),
+		SpotifyClientID:     os.Getenv("SPOTIFY_CLIENT_ID"),
+		SpotifyClientSecret: os.Getenv("SPOTIFY_CLIENT_SECRET"),
 	})
 
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           h,
+		Addr: addr,
+		Handler: api.New(api.Config{
+			Sources:          sources,
+			Spec:             openapi.Spec,
+			Timeout:          5 * time.Second,
+			Cache:            art.NewCache(24 * time.Hour),
+			CORSAllowOrigins: splitCSV(os.Getenv("LIEBE_CORS_ORIGINS")),
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	log.Printf("liebe listening on %s", addr)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 }
 
+// loadDotEnv sets variables from a KEY=value file without overriding the environment.
 func loadDotEnv(path string) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
 	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
+		line = strings.TrimPrefix(strings.TrimSpace(line), "export ")
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		line = strings.TrimPrefix(line, "export ")
 		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
 		k = strings.TrimSpace(k)
-		v = strings.TrimSpace(strings.Trim(v, `"'`))
-		if k == "" || os.Getenv(k) != "" {
+		if !ok || k == "" || os.Getenv(k) != "" {
 			continue
 		}
-		_ = os.Setenv(k, v)
+		_ = os.Setenv(k, strings.Trim(strings.TrimSpace(v), `"'`))
 	}
 }
 
 func splitCSV(v string) []string {
-	if strings.TrimSpace(v) == "" {
-		return nil
-	}
-	parts := strings.Split(v, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, p)
 		}
 	}

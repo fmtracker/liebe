@@ -3,7 +3,7 @@ package art
 import (
 	"context"
 	"errors"
-	"net/http"
+	"strings"
 	"time"
 )
 
@@ -46,57 +46,89 @@ type Art struct {
 	Source      string
 }
 
-var ErrNotFound = errors.New("art not found")
-var ErrUnavailable = errors.New("source unavailable")
+var (
+	ErrNotFound    = errors.New("art not found")
+	ErrUnavailable = errors.New("source unavailable")
+)
 
 type Source interface {
 	Name() string
 	Fetch(ctx context.Context, q Query) (*Art, error)
 }
 
-type Pipeline struct {
-	Sources []Source
+type Credentials struct {
+	AppleMusicToken     string
+	SpotifyClientID     string
+	SpotifyClientSecret string
 }
 
+// Sources returns every source in priority order: Apple Music > Spotify > Deezer.
+// Sources without credentials report ErrUnavailable and are skipped by a Pipeline.
+func Sources(httpc *HTTPClient, c Credentials) []Source {
+	return []Source{
+		NewAppleMusic(httpc, c.AppleMusicToken),
+		NewSpotify(httpc, c.SpotifyClientID, c.SpotifyClientSecret),
+		NewDeezer(httpc),
+	}
+}
+
+// Pipeline tries sources in order and returns the first hit.
+type Pipeline []Source
+
+// Fetch returns the first art found. If none is found, it reports an upstream
+// error if any source failed, else ErrNotFound if any source missed, else
+// ErrUnavailable.
+//
+// When ctx has a deadline, each source gets a fair share of the remaining
+// time, so a slow high-priority source can't starve the fallbacks.
 func (p Pipeline) Fetch(ctx context.Context, q Query) (*Art, error) {
-	var lastErr error
-	for _, s := range p.Sources {
-		a, err := s.Fetch(ctx, q)
-		if err == nil {
+	var upstream error
+	notFound := false
+	for i, s := range p {
+		a, err := fetchWithShare(ctx, s, q, len(p)-i)
+		switch {
+		case err == nil:
 			return a, nil
+		case errors.Is(err, ErrNotFound):
+			notFound = true
+		case errors.Is(err, ErrUnavailable):
+		default:
+			if upstream == nil {
+				upstream = err
+			}
 		}
-		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrUnavailable) {
-			lastErr = err
-			continue
-		}
-		lastErr = err
 	}
-	if errors.Is(lastErr, ErrNotFound) || lastErr == nil {
+	switch {
+	case upstream != nil:
+		return nil, upstream
+	case notFound || len(p) == 0:
 		return nil, ErrNotFound
-	}
-	if errors.Is(lastErr, ErrUnavailable) {
+	default:
 		return nil, ErrUnavailable
 	}
-	return nil, lastErr
 }
 
-type HTTPClient struct {
-	Client    *http.Client
-	UserAgent string
-}
-
-func NewHTTPClient() *HTTPClient {
-	return &HTTPClient{
-		Client:    &http.Client{Timeout: 3 * time.Second},
-		UserAgent: "liebe/0.1",
+func fetchWithShare(ctx context.Context, s Source, q Query, left int) (*Art, error) {
+	if deadline, ok := ctx.Deadline(); ok && left > 1 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(left))
+		defer cancel()
 	}
+	return s.Fetch(ctx, q)
 }
 
-func (c *HTTPClient) Get(ctx context.Context, url string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
+// pick returns the first item matching the earliest predicate, else items[0].
+func pick[T any](items []T, preds ...func(T) bool) T {
+	for _, ok := range preds {
+		for _, it := range items {
+			if ok(it) {
+				return it
+			}
+		}
 	}
-	req.Header.Set("User-Agent", c.UserAgent)
-	return c.Client.Do(req)
+	return items[0]
+}
+
+func same(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }

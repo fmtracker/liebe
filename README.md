@@ -30,7 +30,9 @@ docker run -d --restart unless-stopped --env-file .env -p 127.0.0.1:8080:8080 li
 - `GET /openapi.yaml`
 - `GET /healthz`
 
-`provider` can be `deezer`, `applemusic`, `spotify`, or `all` (default).
+`provider` can be `applemusic`, `spotify`, `deezer`, or `all` (default).
+
+`all` tries sources in priority order and returns the first hit: **apple music > spotify > deezer**. sources without credentials are skipped.
 
 ## config
 

@@ -1,11 +1,13 @@
 package art
 
 import (
-	"strings"
 	"sync"
 	"time"
 )
 
+const cacheMaxEntries = 2048
+
+// Cache is an in-memory TTL cache bounded to cacheMaxEntries.
 type Cache struct {
 	ttl   time.Duration
 	mu    sync.Mutex
@@ -42,21 +44,20 @@ func (c *Cache) Get(key string) (*Art, bool) {
 func (c *Cache) Set(key string, a *Art) {
 	now := time.Now()
 	c.mu.Lock()
-	if len(c.items) > 2048 {
+	defer c.mu.Unlock()
+	if _, ok := c.items[key]; !ok && len(c.items) >= cacheMaxEntries {
 		for k, it := range c.items {
 			if now.After(it.exp) {
 				delete(c.items, k)
 			}
 		}
+		// Still full: evict arbitrary entries (map order is random).
+		for k := range c.items {
+			if len(c.items) < cacheMaxEntries {
+				break
+			}
+			delete(c.items, k)
+		}
 	}
 	c.items[key] = cacheItem{art: a, exp: now.Add(c.ttl)}
-	c.mu.Unlock()
-}
-
-func CacheKey(provider string, q Query) string {
-	provider = strings.ToLower(strings.TrimSpace(provider))
-	if provider == "all" {
-		provider = ""
-	}
-	return provider + "\x00" + string(q.Kind) + "\x00" + strings.ToLower(strings.TrimSpace(q.Artist)) + "\x00" + strings.ToLower(strings.TrimSpace(q.Album)) + "\x00" + string(q.Size)
 }
