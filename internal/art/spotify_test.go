@@ -2,6 +2,7 @@ package art
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,37 @@ func spotifyWith(t *testing.T, tokenStatus, searchStatus int) (s *Spotify, token
 	s = NewSpotify(NewHTTPClient(), "id", "secret")
 	s.APIBaseURL, s.TokenURL = srv.URL, srv.URL+"/api/token"
 	return s, tokenCalls, searchCalls
+}
+
+func TestSpotifyBudget(t *testing.T) {
+	s, _, searches := spotifyWith(t, http.StatusOK, http.StatusForbidden)
+	for range spotifyBurst {
+		_, _ = s.Fetch(context.Background(), albumQ)
+	}
+	_, err := s.Fetch(context.Background(), albumQ)
+	if !errors.Is(err, ErrResting) {
+		t.Fatalf("over budget: got %v, want ErrResting", err)
+	}
+	if *searches != spotifyBurst {
+		t.Fatalf("search calls=%d, want %d (none once spent)", *searches, spotifyBurst)
+	}
+
+	// Pipeline moves on to the next source instead of waiting.
+	p := Pipeline{s, stubSource{name: "deezer", art: &Art{Source: "deezer"}}}
+	if a, err := p.Fetch(context.Background(), albumQ); err != nil || a.Source != "deezer" {
+		t.Fatalf("fallback: got %v, %v", a, err)
+	}
+}
+
+func TestBudgetRefills(t *testing.T) {
+	b := newBudget(1, 2)
+	if !b.take() || !b.take() || b.take() {
+		t.Fatalf("burst of 2 not enforced")
+	}
+	b.last = b.last.Add(-1500 * time.Millisecond) // 1.5s later: one token back
+	if !b.take() || b.take() {
+		t.Fatalf("refill wrong")
+	}
 }
 
 func TestSpotifyRetriesTokenAfterPause(t *testing.T) {

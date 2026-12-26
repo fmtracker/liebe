@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -26,9 +27,18 @@ type Spotify struct {
 	// the token endpoint.
 	retryAt  time.Time
 	tokenErr error
+
+	// Budget for API calls. Spotify's limit is a rolling 30s window, and
+	// going over it in Development Mode can bring a ban of about a day, so
+	// we stay well under and let the next source answer instead.
+	budget *budget
 }
 
-const spotifyTokenRetry = 30 * time.Second
+const (
+	spotifyTokenRetry = 30 * time.Second
+	spotifyPerSec     = 1
+	spotifyBurst      = 10
+)
 
 func NewSpotify(httpc *HTTPClient, clientID, clientSecret string) *Spotify {
 	return &Spotify{
@@ -37,6 +47,7 @@ func NewSpotify(httpc *HTTPClient, clientID, clientSecret string) *Spotify {
 		TokenURL:     "https://accounts.spotify.com/api/token",
 		ClientID:     strings.TrimSpace(clientID),
 		ClientSecret: strings.TrimSpace(clientSecret),
+		budget:       newBudget(spotifyPerSec, spotifyBurst),
 	}
 }
 
@@ -75,6 +86,9 @@ func (s *Spotify) Fetch(ctx context.Context, q Query) (*Art, error) {
 		typ, term = "artist", q.Artist
 	default:
 		return nil, ErrNotFound
+	}
+	if !s.budget.take() {
+		return nil, fmt.Errorf("spotify: over local request budget: %w", ErrResting)
 	}
 	token, err := s.accessToken(ctx)
 	if err != nil {
