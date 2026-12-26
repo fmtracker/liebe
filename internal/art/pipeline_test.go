@@ -143,3 +143,22 @@ func TestCacheBounded(t *testing.T) {
 		t.Fatalf("cache has %d entries, max %d", n, cacheMaxEntries)
 	}
 }
+
+func TestCacheBoundsBytes(t *testing.T) {
+	c := NewCache(time.Hour)
+	for i := range 100 {
+		c.Set(fmt.Sprint(i), &Art{Body: make([]byte, 1<<20)})
+	}
+	if len(c.items) != 64 {
+		t.Fatalf("kept %d images of 1 MiB, want 64", len(c.items))
+	}
+	if _, ok := c.Get("99"); !ok {
+		t.Fatal("the newest image is gone")
+	}
+	for range 100 {
+		c.Set("99", &Art{Body: make([]byte, 1<<20)})
+	}
+	if len(c.items) != 64 {
+		t.Fatalf("replacing one image left %d, want 64", len(c.items))
+	}
+}
