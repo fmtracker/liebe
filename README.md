@@ -32,7 +32,7 @@ docker run -d --restart unless-stopped --env-file .env -p 127.0.0.1:8080:8080 li
 
 `provider` can be `applemusic`, `spotify`, `deezer`, or `all` (default).
 
-`all` tries sources in priority order and returns the first hit: **apple music > spotify > deezer**. sources without credentials are skipped.
+`all` tries sources in priority order and returns the first hit: **apple music > deezer > spotify**. sources without credentials are skipped. when deezer only has something with another name, spotify is asked first.
 
 ## config
 
@@ -59,5 +59,6 @@ LIEBE_CORS_ORIGINS=https://example.com,https://app.example.com
 
 - responses are cached in memory for 24 hours, at most 64 MiB of images.
 - when all sources miss, the api returns `404` and remembers it for an hour.
+- spotify gets at most one search every 10 seconds after a burst of 10, one for all sizes. the log says how many each hour had. a cover that had to wait is tried again after 5 minutes.
 - a source that answers `429` gets no requests for as long as it asks. the other sources go on.
 - when a selected provider is unavailable or upstream calls fail, the api returns `502`.

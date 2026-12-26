@@ -28,15 +28,17 @@ type Spotify struct {
 	retryAt  time.Time
 	tokenErr error
 
-	// Budget for API calls. Spotify's limit is a rolling 30s window, and
-	// going over it in Development Mode can bring a ban of about a day, so
-	// we stay well under and let the next source answer instead.
+	// Budget for searches. Going over Spotify's unpublished limit can bring a ban
+	// of about a day, and one search a second did within half an hour.
 	budget *budget
+	count  searchCount
+	// One search has the images of every size.
+	found images
 }
 
 const (
 	spotifyTokenRetry = 30 * time.Second
-	spotifyPerSec     = 1
+	spotifyPerSec     = 0.1
 	spotifyBurst      = 10
 )
 
@@ -78,6 +80,24 @@ func (s *Spotify) Fetch(ctx context.Context, q Query) (*Art, error) {
 	if s.ClientID == "" || s.ClientSecret == "" {
 		return nil, ErrUnavailable
 	}
+	key := strings.ToLower(string(q.Kind) + "\x00" + q.Artist + "\x00" + q.Album)
+	found, ok := s.found.get(key)
+	if !ok {
+		var err error
+		found, err = s.search(ctx, q)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		s.found.set(key, found)
+	}
+	return s.HTTP.fetchImage(ctx, s.Name(), spotifyImageURL(found, q.Size))
+}
+
+// search returns the images of the best match, which may have none.
+func (s *Spotify) search(ctx context.Context, q Query) ([]spotifyImage, error) {
+	if base, err := url.Parse(s.APIBaseURL); err == nil && s.HTTP.resting(base.Host) {
+		return nil, fmt.Errorf("spotify: %w", ErrResting)
+	}
 	var typ, term string
 	switch q.Kind {
 	case KindAlbum:
@@ -87,7 +107,9 @@ func (s *Spotify) Fetch(ctx context.Context, q Query) (*Art, error) {
 	default:
 		return nil, ErrNotFound
 	}
-	if !s.budget.take() {
+	allowed := s.budget.take()
+	s.count.add(time.Now(), allowed)
+	if !allowed {
 		return nil, fmt.Errorf("spotify: over local request budget: %w", ErrResting)
 	}
 	token, err := s.accessToken(ctx)
@@ -120,7 +142,7 @@ func (s *Spotify) Fetch(ctx context.Context, q Query) (*Art, error) {
 		}
 		best = pick(items, func(a spotifyItem) bool { return same(a.Name, q.Artist) })
 	}
-	return s.HTTP.fetchImage(ctx, s.Name(), spotifyImageURL(best.Images, q.Size))
+	return best.Images, nil
 }
 
 func (it spotifyItem) hasArtist(name string) bool {

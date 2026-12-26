@@ -1,15 +1,21 @@
 package art
 
 import (
+	"errors"
 	"sync"
 	"time"
 )
+
+// ErrNotCached is the answer for a key the cache knows nothing about.
+var ErrNotCached = errors.New("not cached")
 
 const (
 	cacheMaxEntries = 2048
 	cacheMaxBytes   = 64 << 20
 	// A miss is short, as a new release may turn up.
 	cacheMissTTL = time.Hour
+	// A source that limits requests may have it later.
+	cacheRestTTL = 5 * time.Minute
 )
 
 // Cache is an in-memory TTL cache of art, and of what no source has, bounded to cacheMaxEntries and cacheMaxBytes.
@@ -21,7 +27,8 @@ type Cache struct {
 }
 
 type cacheItem struct {
-	art  *Art // nil for a miss
+	art  *Art
+	err  error // instead of art
 	size int
 	exp  time.Time
 }
@@ -33,39 +40,48 @@ func NewCache(ttl time.Duration) *Cache {
 	return &Cache{ttl: ttl, items: map[string]cacheItem{}}
 }
 
-// Get returns nil art for a known miss.
-func (c *Cache) Get(key string) (*Art, bool) {
+// Get returns the art or the error that is stored, or ErrNotCached.
+func (c *Cache) Get(key string) (*Art, error) {
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	it, ok := c.items[key]
 	if !ok {
-		return nil, false
+		return nil, ErrNotCached
 	}
 	if now.After(it.exp) {
 		c.remove(key)
-		return nil, false
+		return nil, ErrNotCached
 	}
-	return it.art, true
+	return it.art, it.err
 }
 
 func (c *Cache) Set(key string, a *Art) {
+	ttl := c.ttl
+	if a.Guess {
+		ttl = min(ttl, cacheMissTTL)
+	}
 	// The capacity is what the body holds in memory.
-	c.set(key, a, cap(a.Body), c.ttl)
+	c.set(key, cacheItem{art: a, size: cap(a.Body)}, ttl)
 }
 
-// SetMiss remembers that every source was asked and none has it.
-func (c *Cache) SetMiss(key string) {
-	c.set(key, nil, 0, min(c.ttl, cacheMissTTL))
+// SetError remembers that no source has it, or for less long that one limits requests. Other errors may be gone at once.
+func (c *Cache) SetError(key string, err error) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		c.set(key, cacheItem{err: ErrNotFound}, min(c.ttl, cacheMissTTL))
+	case errors.Is(err, ErrResting):
+		c.set(key, cacheItem{err: ErrResting}, min(c.ttl, cacheRestTTL))
+	}
 }
 
-func (c *Cache) set(key string, a *Art, size int, ttl time.Duration) {
+func (c *Cache) set(key string, it cacheItem, ttl time.Duration) {
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.remove(key)
 	full := func() bool {
-		return len(c.items) >= cacheMaxEntries || c.bytes+size > cacheMaxBytes
+		return len(c.items) >= cacheMaxEntries || c.bytes+it.size > cacheMaxBytes
 	}
 	if full() {
 		for k, it := range c.items {
@@ -81,8 +97,9 @@ func (c *Cache) set(key string, a *Art, size int, ttl time.Duration) {
 			c.remove(k)
 		}
 	}
-	c.items[key] = cacheItem{art: a, size: size, exp: now.Add(ttl)}
-	c.bytes += size
+	it.exp = now.Add(ttl)
+	c.items[key] = it
+	c.bytes += it.size
 }
 
 func (c *Cache) remove(key string) {

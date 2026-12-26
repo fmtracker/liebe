@@ -111,13 +111,13 @@ func TestCacheSeparatesProviders(t *testing.T) {
 	}
 }
 
-func TestOnlyMissesAreRemembered(t *testing.T) {
+func TestMissesAndLimitsAreRemembered(t *testing.T) {
 	for _, tc := range []struct {
 		err         error
 		code, calls int
 	}{
 		{art.ErrNotFound, http.StatusNotFound, 1},
-		{art.ErrResting, http.StatusBadGateway, 2},
+		{art.ErrResting, http.StatusBadGateway, 1},
 		{errors.New("boom"), http.StatusBadGateway, 2},
 	} {
 		calls := 0
