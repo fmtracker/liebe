@@ -58,5 +58,6 @@ LIEBE_CORS_ORIGINS=https://example.com,https://app.example.com
 ## notes
 
 - responses are cached in memory for 24 hours, at most 64 MiB of images.
-- when all sources miss, the api returns `404`.
+- when all sources miss, the api returns `404` and remembers it for an hour.
+- a source that answers `429` gets no requests for as long as it asks. the other sources go on.
 - when a selected provider is unavailable or upstream calls fail, the api returns `502`.
