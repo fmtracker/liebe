@@ -1,5 +1,7 @@
 ![liebe](assets/banner.png)
 
+> **deprecated.** [femme](https://github.com/fmtracker/femme#cover-art) now finds cover art itself. its readme says which variables to move.
+
 small go api for album and artist cover art. it tries multiple sources and returns the image bytes.
 
 ## run
