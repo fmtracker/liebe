@@ -31,7 +31,7 @@ var q = Query{Kind: KindAlbum, Artist: "x", Album: "y", Size: SizeLarge}
 
 func TestSourcesPriority(t *testing.T) {
 	var names []string
-	for _, s := range Sources(NewHTTPClient(), Credentials{}) {
+	for _, s := range Sources(NewHTTPClient(), Credentials{}, "") {
 		names = append(names, s.Name())
 	}
 	want := []string{"applemusic", "deezer", "spotify"}

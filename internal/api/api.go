@@ -79,7 +79,7 @@ func (h *handler) serveArt(kind art.Kind) http.HandlerFunc {
 			writeError(w, http.StatusBadGateway, "provider unavailable")
 		case errors.Is(err, art.ErrResting):
 			// Logged once, when the rest began.
-			writeError(w, http.StatusBadGateway, "upstream sources failed")
+			writeError(w, http.StatusServiceUnavailable, "a source that may have it limits requests, try again later")
 		default:
 			log.Printf("fetch %s %q/%q via %q: %v", q.Kind, q.Artist, q.Album, provider, err)
 			writeError(w, http.StatusBadGateway, "upstream sources failed")

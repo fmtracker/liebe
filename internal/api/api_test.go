@@ -117,7 +117,7 @@ func TestMissesAndLimitsAreRemembered(t *testing.T) {
 		code, calls int
 	}{
 		{art.ErrNotFound, http.StatusNotFound, 1},
-		{art.ErrResting, http.StatusBadGateway, 1},
+		{art.ErrResting, http.StatusServiceUnavailable, 1},
 		{errors.New("boom"), http.StatusBadGateway, 2},
 	} {
 		calls := 0

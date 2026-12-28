@@ -49,6 +49,12 @@ apple music needs a token:
 APPLE_MUSIC_TOKEN=...
 ```
 
+a file that keeps what spotify answered across restarts (the docker image uses `/data/state.json`, so mount a volume on `/data`):
+
+```sh
+LIEBE_STATE=/var/lib/liebe/state.json
+```
+
 cors (comma-separated origins, or `*`):
 
 ```sh
@@ -59,6 +65,6 @@ LIEBE_CORS_ORIGINS=https://example.com,https://app.example.com
 
 - responses are cached in memory for 24 hours, at most 64 MiB of images.
 - when all sources miss, the api returns `404` and remembers it for an hour.
-- spotify gets at most one search every 10 seconds after a burst of 10, one for all sizes. the log says how many each hour had. a cover that had to wait is tried again after 5 minutes.
+- spotify gets at most 200 searches in 24 hours, and one every 10 seconds after a burst of 10. one search serves all sizes and is remembered for 30 days, or 7 when it found nothing. the log says how many each hour had. a cover that had to wait is tried again after 5 minutes.
 - a source that answers `429` gets no requests for as long as it asks. the other sources go on.
-- when a selected provider is unavailable or upstream calls fail, the api returns `502`.
+- when a selected provider is unavailable or upstream calls fail, the api returns `502`. when a source that may have the art limits requests, it returns `503`.

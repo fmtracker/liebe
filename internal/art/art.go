@@ -70,11 +70,16 @@ type Credentials struct {
 // Sources returns every source in priority order: Apple Music > Deezer > Spotify.
 // Spotify bans for a day when asked too much, so it only gets what the others lack.
 // Sources without credentials report ErrUnavailable and are skipped by a Pipeline.
-func Sources(httpc *HTTPClient, c Credentials) []Source {
+// What Spotify answered is kept in stateFile, or only in memory when that is "".
+func Sources(httpc *HTTPClient, c Credentials, stateFile string) []Source {
+	spotify := NewSpotify(httpc, c.SpotifyClientID, c.SpotifyClientSecret)
+	if stateFile != "" {
+		spotify.load(stateFile)
+	}
 	return []Source{
 		NewAppleMusic(httpc, c.AppleMusicToken),
 		NewDeezer(httpc),
-		NewSpotify(httpc, c.SpotifyClientID, c.SpotifyClientSecret),
+		spotify,
 	}
 }
 

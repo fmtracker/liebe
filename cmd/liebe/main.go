@@ -25,7 +25,7 @@ func main() {
 		AppleMusicToken:     os.Getenv("APPLE_MUSIC_TOKEN"),
 		SpotifyClientID:     os.Getenv("SPOTIFY_CLIENT_ID"),
 		SpotifyClientSecret: os.Getenv("SPOTIFY_CLIENT_SECRET"),
-	})
+	}, os.Getenv("LIEBE_STATE"))
 
 	srv := &http.Server{
 		Addr: addr,

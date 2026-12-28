@@ -95,6 +95,13 @@ func (c *HTTPClient) resting(host string) bool {
 	return time.Now().Before(c.rests[host])
 }
 
+// restUntil is when host may be asked again; zero or past when it may be now.
+func (c *HTTPClient) restUntil(host string) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rests[host]
+}
+
 func (c *HTTPClient) rest(host string, d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
