@@ -29,17 +29,24 @@ type Spotify struct {
 	tokenErr error
 
 	// Budget for searches. Going over Spotify's unpublished limit can bring a ban
-	// of about a day, and one search a second did within half an hour.
+	// of about a day. One search a second did within half an hour, and one every 10 seconds
+	// after about 600 in four hours.
 	budget *budget
+	day    window
 	count  searchCount
 	// One search has the images of every size.
 	found images
+
+	stateFile string
+	saving    sync.Mutex
 }
 
 const (
 	spotifyTokenRetry = 30 * time.Second
 	spotifyPerSec     = 0.1
 	spotifyBurst      = 10
+	// A guess, to adjust by what the log says.
+	spotifyPerDay = 200
 )
 
 func NewSpotify(httpc *HTTPClient, clientID, clientSecret string) *Spotify {
@@ -50,7 +57,16 @@ func NewSpotify(httpc *HTTPClient, clientID, clientSecret string) *Spotify {
 		ClientID:     strings.TrimSpace(clientID),
 		ClientSecret: strings.TrimSpace(clientSecret),
 		budget:       newBudget(spotifyPerSec, spotifyBurst),
+		day:          window{max: spotifyPerDay, period: 24 * time.Hour},
 	}
+}
+
+func (s *Spotify) apiHost() string {
+	base, err := url.Parse(s.APIBaseURL)
+	if err != nil {
+		return ""
+	}
+	return base.Host
 }
 
 func (s *Spotify) Name() string { return "spotify" }
@@ -84,18 +100,21 @@ func (s *Spotify) Fetch(ctx context.Context, q Query) (*Art, error) {
 	found, ok := s.found.get(key)
 	if !ok {
 		var err error
-		found, err = s.search(ctx, q)
-		if err != nil && !errors.Is(err, ErrNotFound) {
+		found, err = s.search(ctx, q, key)
+		if err != nil {
 			return nil, err
 		}
-		s.found.set(key, found)
 	}
-	return s.HTTP.fetchImage(ctx, s.Name(), spotifyImageURL(found, q.Size))
+	a, err := s.HTTP.fetchImage(ctx, s.Name(), spotifyImageURL(found, q.Size))
+	if len(found) > 0 && errors.Is(err, ErrNotFound) {
+		s.found.drop(key) // the image is gone, so the next request searches again
+	}
+	return a, err
 }
 
-// search returns the images of the best match, which may have none.
-func (s *Spotify) search(ctx context.Context, q Query) ([]spotifyImage, error) {
-	if base, err := url.Parse(s.APIBaseURL); err == nil && s.HTTP.resting(base.Host) {
+// search returns the images of the best match, which may have none, and remembers them as key.
+func (s *Spotify) search(ctx context.Context, q Query, key string) ([]spotifyImage, error) {
+	if s.HTTP.resting(s.apiHost()) {
 		return nil, fmt.Errorf("spotify: %w", ErrResting)
 	}
 	var typ, term string
@@ -107,15 +126,18 @@ func (s *Spotify) search(ctx context.Context, q Query) ([]spotifyImage, error) {
 	default:
 		return nil, ErrNotFound
 	}
-	allowed := s.budget.take()
-	s.count.add(time.Now(), allowed)
-	if !allowed {
-		return nil, fmt.Errorf("spotify: over local request budget: %w", ErrResting)
-	}
+	// Before the budget, so that rejected credentials do not use up the day.
 	token, err := s.accessToken(ctx)
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now()
+	allowed := s.budget.take() && s.day.take(now)
+	s.count.add(now, allowed)
+	if !allowed {
+		return nil, fmt.Errorf("spotify: over local request budget: %w", ErrResting)
+	}
+	defer s.save()
 	u := s.APIBaseURL + "/v1/search?limit=5&type=" + typ + "&q=" + url.QueryEscape(strings.TrimSpace(term))
 	var out spotifySearch
 	if err := s.HTTP.getJSON(ctx, u, token, &out); err != nil {
@@ -126,22 +148,15 @@ func (s *Spotify) search(ctx context.Context, q Query) ([]spotifyImage, error) {
 	}
 
 	var best spotifyItem
-	if q.Kind == KindAlbum {
-		items := out.Albums.Items
-		if len(items) == 0 {
-			return nil, ErrNotFound
-		}
+	if items := out.Albums.Items; q.Kind == KindAlbum && len(items) > 0 {
 		best = pick(items,
 			func(a spotifyItem) bool { return same(a.Name, q.Album) && a.hasArtist(q.Artist) },
 			func(a spotifyItem) bool { return a.hasArtist(q.Artist) },
 		)
-	} else {
-		items := out.Artists.Items
-		if len(items) == 0 {
-			return nil, ErrNotFound
-		}
+	} else if items := out.Artists.Items; q.Kind == KindArtist && len(items) > 0 {
 		best = pick(items, func(a spotifyItem) bool { return same(a.Name, q.Artist) })
 	}
+	s.found.set(key, best.Images)
 	return best.Images, nil
 }
 

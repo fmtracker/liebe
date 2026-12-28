@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -49,6 +51,106 @@ func TestSpotifyBudget(t *testing.T) {
 	p := Pipeline{s, stubSource{name: "deezer", art: &Art{Source: "deezer"}}}
 	if a, err := p.Fetch(context.Background(), albumQ); err != nil || a.Source != "deezer" {
 		t.Fatalf("fallback: got %v, %v", a, err)
+	}
+}
+
+func TestSpotifyRemembersAcrossRestarts(t *testing.T) {
+	limited := false
+	searches := 0
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/token":
+			fmt.Fprint(w, `{"access_token":"tok","expires_in":3600}`)
+		case r.URL.Path == "/img":
+			fmt.Fprint(w, "cover")
+		case limited:
+			searches++
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			searches++
+			fmt.Fprintf(w, `{"albums":{"items":[{"name":"Kid A","artists":[{"name":"Radiohead"}],"images":[{"url":"%s/img"}]}]}}`, srv.URL)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	file := filepath.Join(t.TempDir(), "state.json")
+	start := func() *Spotify {
+		s := NewSpotify(NewHTTPClient(), "id", "secret")
+		s.APIBaseURL, s.TokenURL = srv.URL, srv.URL+"/api/token"
+		s.day.max = 3
+		s.load(file)
+		return s
+	}
+	other := func(album string) Query { return Query{Kind: KindAlbum, Artist: "Radiohead", Album: album} }
+
+	if a, err := start().Fetch(context.Background(), albumQ); err != nil || string(a.Body) != "cover" {
+		t.Fatalf("first: %v, %v", a, err)
+	}
+	if a, err := start().Fetch(context.Background(), albumQ); err != nil || string(a.Body) != "cover" || searches != 1 {
+		t.Fatalf("after a restart: %v, %v, %d searches; want the cover without another", a, err, searches)
+	}
+
+	limited = true
+	if _, err := start().Fetch(context.Background(), other("Amnesiac")); !errors.Is(err, ErrResting) || searches != 2 {
+		t.Fatalf("limited: %v, %d searches", err, searches)
+	}
+	limited = false
+	s := start()
+	if _, err := s.Fetch(context.Background(), other("Amnesiac")); !errors.Is(err, ErrResting) || searches != 2 {
+		t.Fatalf("restart during the limit: %v, %d searches; want no more", err, searches)
+	}
+
+	delete(s.HTTP.rests, s.apiHost()) // the limit is over
+	if _, err := s.Fetch(context.Background(), other("Amnesiac")); err != nil || searches != 3 {
+		t.Fatalf("after the limit: %v, %d searches", err, searches)
+	}
+	if _, err := start().Fetch(context.Background(), other("The Bends")); !errors.Is(err, ErrResting) || searches != 3 {
+		t.Fatalf("restart with the day used up: %v, %d searches; want no more", err, searches)
+	}
+}
+
+func TestSpotifyStartsWithABrokenStateFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(file, []byte(`{"found":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, _, searches := spotifyWith(t, http.StatusOK, http.StatusForbidden)
+	s.load(file)
+	if _, err := s.Fetch(context.Background(), albumQ); !errors.Is(err, ErrUnavailable) || *searches != 1 {
+		t.Fatalf("got %v and %d searches, want Spotify's answer", err, *searches)
+	}
+}
+
+func TestSpotifySearchesAgainWhenAnImageIsGone(t *testing.T) {
+	searches := 0
+	srv := fakeUpstream(t, map[string]func(string) string{
+		"/api/token": func(string) string { return `{"access_token":"tok","expires_in":3600}` },
+		"/v1/search": func(b string) string {
+			searches++
+			return `{"albums":{"items":[{"name":"Kid A","artists":[{"name":"Radiohead"}],"images":[{"url":"` + b + `/gone"}]}]}}`
+		},
+	})
+	s := NewSpotify(NewHTTPClient(), "id", "secret")
+	s.APIBaseURL, s.TokenURL = srv.URL, srv.URL+"/api/token"
+	for range 2 {
+		if _, err := s.Fetch(context.Background(), albumQ); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("got %v, want ErrNotFound", err)
+		}
+	}
+	if searches != 2 {
+		t.Fatalf("searched %d times, want 2", searches)
+	}
+}
+
+func TestWindow(t *testing.T) {
+	w := window{max: 2, period: 24 * time.Hour}
+	now := time.Now()
+	if !w.take(now) || !w.take(now.Add(time.Hour)) || w.take(now.Add(23*time.Hour)) {
+		t.Fatalf("2 a day not enforced")
+	}
+	if !w.take(now.Add(24*time.Hour)) || w.take(now.Add(24*time.Hour)) {
+		t.Fatalf("want exactly the first one back after a day")
 	}
 }
 

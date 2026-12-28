@@ -2,31 +2,55 @@ package art
 
 import (
 	"log"
+	"maps"
 	"sync"
 	"time"
 )
 
+// Long, as searches are few. A new release may turn up, so nothing found is asked again sooner.
 const (
-	imagesTTL = 24 * time.Hour
-	imagesMax = 10_000
+	imagesTTL     = 30 * 24 * time.Hour
+	imagesMissTTL = 7 * 24 * time.Hour
+	imagesMax     = 10_000
 )
 
-// images remembers for a day what searches found, also when that was nothing.
+// images remembers what searches found, also when that was nothing.
 type images struct {
 	mu    sync.Mutex
 	items map[string]imagesItem
 }
 
 type imagesItem struct {
-	images []spotifyImage
-	exp    time.Time
+	Images  []spotifyImage `json:"images"`
+	Expires time.Time      `json:"expires"`
 }
 
 func (m *images) get(key string) ([]spotifyImage, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	it, ok := m.items[key]
-	return it.images, ok && time.Now().Before(it.exp)
+	return it.Images, ok && time.Now().Before(it.Expires)
+}
+
+func (m *images) drop(key string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.items, key)
+}
+
+// snapshot returns a copy of what has not expired.
+func (m *images) snapshot() map[string]imagesItem {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	maps.DeleteFunc(m.items, func(_ string, it imagesItem) bool { return !now.Before(it.Expires) })
+	return maps.Clone(m.items)
+}
+
+func (m *images) restore(items map[string]imagesItem) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.items = items
 }
 
 func (m *images) set(key string, found []spotifyImage) {
@@ -42,7 +66,11 @@ func (m *images) set(key string, found []spotifyImage) {
 			break
 		}
 	}
-	m.items[key] = imagesItem{images: found, exp: time.Now().Add(imagesTTL)}
+	ttl := imagesTTL
+	if len(found) == 0 {
+		ttl = imagesMissTTL
+	}
+	m.items[key] = imagesItem{Images: found, Expires: time.Now().Add(ttl)}
 }
 
 // searchCount logs how many searches each hour had, to set the budget by. An hour is logged when

@@ -24,6 +24,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "502":
           $ref: "#/components/responses/UpstreamFailure"
+        "503":
+          $ref: "#/components/responses/Limited"
   /art/artist:
     get:
       operationId: getArtistArt
@@ -41,6 +43,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "502":
           $ref: "#/components/responses/UpstreamFailure"
+        "503":
+          $ref: "#/components/responses/Limited"
   /art/album/{provider}:
     get:
       operationId: getAlbumArtByProvider
@@ -59,6 +63,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "502":
           $ref: "#/components/responses/UpstreamFailure"
+        "503":
+          $ref: "#/components/responses/Limited"
   /art/artist/{provider}:
     get:
       operationId: getArtistArtByProvider
@@ -76,6 +82,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "502":
           $ref: "#/components/responses/UpstreamFailure"
+        "503":
+          $ref: "#/components/responses/Limited"
   /art/providers:
     get:
       operationId: listProviders
@@ -190,6 +198,12 @@ components:
             $ref: "#/components/schemas/Error"
     NotFound:
       description: Artwork not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Limited:
+      description: A source that may have the art limits requests for now; try again later
       content:
         application/json:
           schema:
